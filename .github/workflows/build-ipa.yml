@@ -1,0 +1,76 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build Unsigned IPA
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build iOS Release (.app) without code signing
+        run: |
+          xcodebuild \
+            -project AetherSurvivor.xcodeproj \
+            -scheme AetherSurvivor \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO \
+            clean build
+
+      - name: Package unsigned .ipa
+        run: |
+          mkdir -p ipa_work/Payload
+          APP_PATH="build/Build/Products/Release-iphoneos/AetherSurvivor.app"
+          test -d "$APP_PATH"
+          cp -R "$APP_PATH" ipa_work/Payload/
+          cd ipa_work
+          zip -r -9 ../AetherSurvivor-unsigned.ipa Payload
+          cd ..
+          ls -lh AetherSurvivor-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AetherSurvivor-unsigned-ipa
+          path: AetherSurvivor-unsigned.ipa
+          retention-days: 30
+
+      - name: Publish Release with IPA
+        uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Aether Survivor v1.0.${{ github.run_number }}
+          body: |
+            自動ビルドされた iOS 向け **unsigned IPA** (`AetherSurvivor-unsigned.ipa`) です。
+
+            AltStore / Sideloadly / TrollStore / 自身の Apple Developer 証明書での再署名を利用して実機 iPhone / iPad にインストールできます。
+          files: AetherSurvivor-unsigned.ipa
